@@ -66,6 +66,7 @@ for _eve_s in stdout stderr; do
   if [ -s "$_eve_d/$_eve_s" ]; then
     set -- $(wc -cl < "$_eve_d/$_eve_s")
     [ "$2" -gt ${KEEP_OUTPUT_BYTES} ] || [ "$1" -gt ${KEEP_OUTPUT_LINES} ] && _eve_keep=1
+    LC_ALL=C awk 'length($0) > ${MAX_LINE_LENGTH} { exit 1 }' "$_eve_d/$_eve_s" || _eve_keep=1
     if [ "$2" -gt ${STREAM_TAIL_THRESHOLD_BYTES} ]; then
       if [ "$_eve_s" = stdout ]; then tail -c ${STREAM_TAIL_BYTES} "$_eve_d/$_eve_s"; else tail -c ${STREAM_TAIL_BYTES} "$_eve_d/$_eve_s" >&2; fi
     else
@@ -207,6 +208,7 @@ function buildStreamReadCommands(marker: string, quotedDir: string, codeExpr: st
     `if [ -f stderr ] && [ ! -L stderr ]; then set -- $(wc -cl < stderr 2>/dev/null || echo 0 0); err_lines=$1; err_bytes=$2; fi`,
     `keep=0`,
     `[ "$out_bytes" -gt ${KEEP_OUTPUT_BYTES} ] || [ "$out_lines" -gt ${KEEP_OUTPUT_LINES} ] || [ "$err_bytes" -gt ${KEEP_OUTPUT_BYTES} ] || [ "$err_lines" -gt ${KEEP_OUTPUT_LINES} ] && keep=1`,
+    `for stream in stdout stderr; do [ ! -f "$stream" ] || [ -L "$stream" ] || LC_ALL=C awk 'length($0) > ${MAX_LINE_LENGTH} { exit 1 }' "$stream" || keep=1; done`,
     `printf '%s done %s %s %s %s\\n' ${marker} ${codeExpr} "$out_bytes" "$err_bytes" "$keep"`,
     `[ -f stdout ] && [ ! -L stdout ] && tail -c ${MAX_OUTPUT_BYTES} stdout 2>/dev/null`,
     `[ -f stderr ] && [ ! -L stderr ] && tail -c ${MAX_OUTPUT_BYTES} stderr >&2 2>/dev/null`,
@@ -608,7 +610,7 @@ function formatStream(
           output: `[${name} truncated: line exceeded ${MAX_LINE_LENGTH} chars${rest}]\n${result.output}`,
           truncated: true,
         }
-      : { output: result.output, truncated: false };
+      : { output: result.output, truncated: result.lineTruncated };
   }
   return {
     output: `[${name} truncated: showing last ${result.outputLines} lines${rest}]\n${result.output}`,

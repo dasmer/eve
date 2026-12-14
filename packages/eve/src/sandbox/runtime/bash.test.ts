@@ -74,7 +74,10 @@ describe("executeBashOnSandbox", () => {
     const result = await executeBashOnSandbox(sandbox, { command: "build" });
 
     const expected = truncateTail(output);
-    expect(result).toMatchObject({ stderr: "", truncated: expected.truncated });
+    expect(result).toMatchObject({
+      stderr: "",
+      truncated: expected.truncated || expected.lineTruncated,
+    });
     if (expected.truncated) {
       expect(result.stdout).toMatch(
         new RegExp(`^\\[stdout truncated: showing last ${expected.outputLines} lines\\]\\n`, "u"),
@@ -148,6 +151,24 @@ describe("executeBashOnSandbox", () => {
     expect(result.stdout).toMatch(/^\[stdout truncated: showing last 2000 lines\]\n/u);
     expect(result.stderr).toMatch(/^\[stderr truncated: showing last 2000 lines\]\n/u);
   });
+
+  it.each(["stdout", "stderr"] as const)(
+    "reports line-only clipping on %s without claiming a retained file",
+    async (stream) => {
+      const sandbox = createTestSandboxSession({
+        exitCode: 0,
+        stderr: "",
+        stdout: "",
+        [stream]: "x".repeat(28_000),
+      });
+
+      const result = await executeBashOnSandbox(sandbox, { command: "build" });
+
+      expect(result).toMatchObject({ exitCode: 0, status: "completed", truncated: true });
+      expect(result[stream]).toContain("[truncated]");
+      expect(result[stream]).not.toContain("full output:");
+    },
+  );
 
   it("reports a retained single long line as truncated with its output file", async () => {
     const encoder = new TextEncoder();

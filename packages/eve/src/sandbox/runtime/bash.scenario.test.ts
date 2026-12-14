@@ -98,6 +98,49 @@ describe("executeBashOnSandbox with a real shell", () => {
     expect(small.stdout).not.toContain("full output");
   });
 
+  it.each([false, true])(
+    "retains line-clipped streams with a final newline: %s",
+    async (newline) => {
+      const { home, sandbox } = await createHostSandbox();
+      const suffix = newline ? "\\n" : "";
+      const result = await executeBashOnSandbox(
+        withSessionFastPaths(sandbox, { jobsRoot: join(home, "jobs") }),
+        { command: `printf '%28000s${suffix}' x; printf '%28000s${suffix}' y >&2` },
+      );
+
+      expect(result).toMatchObject({ status: "completed", exitCode: 0, truncated: true });
+      for (const stream of ["stdout", "stderr"] as const) {
+        const path = /full output: ([^\]\n]+)/u.exec(result[stream])?.[1];
+        expect(path).toBeDefined();
+        expect(result[stream]).toContain("[truncated]");
+        expect(readFileSync(path!, "utf8")).toBe(
+          " ".repeat(27_999) + (stream === "stdout" ? "x" : "y") + (newline ? "\n" : ""),
+        );
+      }
+    },
+  );
+
+  it("retains line-clipped completed job output when polled", async () => {
+    const { home, sandbox } = await createHostSandbox();
+    const directory = join(home, "completed-job");
+    await mkdir(directory);
+    await writeFile(join(directory, "exit"), "0\n");
+    await writeFile(join(directory, "stdout"), "x".repeat(28_000));
+    await writeFile(join(directory, "stderr"), "y".repeat(28_000));
+
+    const polled = await pollBashJobOnSandbox(sandbox, { directory, pid: process.pid });
+
+    expect(polled.status).toBe("completed");
+    if (polled.status !== "completed") throw new Error("expected completed job");
+    expect(polled.result).toMatchObject({ exitCode: 0, truncated: true });
+    for (const stream of ["stdout", "stderr"] as const) {
+      expect(polled.result[stream]).toContain(`full output: ${directory}/${stream}`);
+      expect(readFileSync(join(directory, stream), "utf8")).toBe(
+        (stream === "stdout" ? "x" : "y").repeat(28_000),
+      );
+    }
+  });
+
   it("returns truncated output without a full output path when the jobs directory cannot be created", async () => {
     const { home, sandbox } = await createHostSandbox();
     const jobsRoot = join(home, "not-a-directory");
